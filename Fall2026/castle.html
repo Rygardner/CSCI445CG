@@ -1,0 +1,286 @@
+<html>
+    <head><title>Torchs</title>
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />    
+</head>
+
+<script type="module">
+
+    import * as THREE from "./threejs/three.module.js";
+    import { OrbitControls } from "./threejs/jsm/controls/OrbitControls.js";
+    async function getContent(url) {
+        try {
+                // no-store: always get the latest shader file, never a cached copy
+                const response = await fetch(url, { cache: 'no-store' });
+                if (!response.ok) {
+                throw new Error(`Response status: ${response.status}`);
+            }
+            const result = await response.text();
+            return result;
+        } catch (error) {
+            console.error(error.message);
+            return "";
+        }
+    }
+
+    const vertexCode   = await getContent("castle.vertex.glsl");
+    const fragmentCode = await getContent("castle.fragment.glsl");
+
+
+
+    let camera, scene, renderer, controls;
+    const animatedTextures = [];
+
+    // Where each torch stands (base of the stick). Add/remove entries here
+    // to change how many torches there are
+    const torchPositions = [
+        { x:  2, y: 3.8, z:  2 },
+        { x: -2, y: 3.8, z:  2 },
+        { x: -2, y: 3.8, z: -2 },
+        { x:  2, y: 3.8, z: -2 },
+        { x:  0, y: 3.8, z: 0 },
+        { x:  0, y: 3.8, z: .5 }
+    ];
+    const torches = [];   // filled in by addTorch(): { group, flame, on }
+
+    // Each wall's size (width, height, depth) and center position.
+    // Add/remove entries here to change the walls.
+    const wallDefs = [
+        { width: 0.1, height: 2, depth: 5,   x:  2.5, y: 5, z:  0   },
+        { width: 0.1, height: 2, depth: 5,   x: -2.5, y: 5, z:  0   },
+
+    ];
+    const walls = [];     // filled in init(): the wall meshes
+
+    // Each floor tile's size (width, height, depth) and center position.
+    // Add/remove entries here to change the floors.
+    const floorDefs = [
+        { width: 5, height: 0.1, depth: 5, x: 0, y: 4, z: 0 }
+    ];
+    const floors = [];    // filled in init(): the floor meshes
+
+    const torchUniforms = {
+    time:        { value: 0.0 },
+    torchPos:    { value: torchPositions.map(() => new THREE.Vector3()) },
+    torchOn:     { value: torchPositions.map(() => 1.0) },
+    torchColor:  { value: new THREE.Vector3(1.0, 0.6, 0.25) },
+    torchRadius: { value: 4.0 }
+    };
+
+
+    function createObjectGroup(position) {
+        const group = new THREE.Group();
+        group.position.set(position.x, position.y, position.z);
+        scene.add(group);
+        return group;
+    }
+
+    function addObject(geometry, position, material, parent = scene) {
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.set(position.x, position.y, position.z);
+        parent.add(mesh);
+        return mesh;
+    }
+
+    function addTexturedObject(geometry, position, texture, parent = scene) {
+        return addObject(
+            geometry,
+            position,
+            new THREE.MeshBasicMaterial({ map: texture }),
+            parent
+        );
+    }
+
+    function loadTexture(path) {
+        const texture = new THREE.TextureLoader().load(path);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.wrapS = THREE.RepeatWrapping;
+        texture.wrapT = THREE.RepeatWrapping;
+        return texture;
+    }
+
+    function loadAnimatedGif(path) {
+        const image = new Image();
+        const texture = new THREE.Texture();
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.needsUpdate = false;
+        image.onload = () => {
+            texture.image = image;
+            texture.needsUpdate = true;
+        };
+        image.onerror = () => {
+            console.error(`Could not load animated texture: ${path}`);
+        };
+        image.src = path;
+
+        animatedTextures.push({ image, texture });
+        return texture;
+    }
+
+    function addTexturedBox(texture, width, height, depth, position, parent = scene) {
+        const geometry = new THREE.BoxGeometry(width, height, depth);
+        const faceSizes = [
+            [depth, height], [depth, height],
+            [width, depth], [width, depth],
+            [width, height], [width, height]
+        ];
+        const materials = faceSizes.map(([repeatX, repeatY]) =>
+            new THREE.ShaderMaterial({
+                uniforms: {
+                    ...torchUniforms,                               // shared: time, torch
+                    map:   { value: texture },                     // per material
+                    repeat: { value: new THREE.Vector2(repeatX, repeatY) }
+                },
+                defines: { NUM_TORCHES: torchPositions.length },
+                vertexShader: vertexCode,
+                fragmentShader: fragmentCode
+            })
+        );
+
+
+        return addObject(geometry, position, materials, parent);
+    }
+
+    // Builds one torch (stick + flame) and registers it in `torches`.
+    function addTorch(position, textures) {
+        const group = createObjectGroup(position);
+        addTexturedBox(
+            textures.crate,
+            0.05, 0.7/3, 0.05,
+            { x: 0, y: 0.35, z: 0 },
+            group
+        );
+        const flame = addTexturedObject(
+            new THREE.SphereGeometry(0.2/3, 8, 4/3),
+            { x: 0, y: 0.5, z: 0 },
+            textures.fire,
+            group
+        );
+        // The stick is very thin, so give the torch an invisible, larger
+        // box to make it easy to click. (Hidden meshes still get raycast hits.)
+        const hitBox = addObject(
+            new THREE.BoxGeometry(0.3, 0.6, 0.3),
+            { x: 0, y: 0.35, z: 0 },
+            new THREE.MeshBasicMaterial(),
+            group
+        );
+        hitBox.visible = false;
+
+        const torch = { group, flame, hitBox, on: true };
+        torches.push(torch);
+        return torch;
+    }
+
+    function setTorch(index, on) {
+        const torch = torches[index];
+        torch.on = on;
+        // Only the light is toggled; the torch model (stick + flame) stays visible.
+        torchUniforms.torchOn.value[index] = on ? 1.0 : 0.0;
+    }
+
+    // ---- Clicking torches -------------------------------------------------
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+
+    // Returns the index of the torch under the mouse, or -1.
+    function torchUnderMouse(evt) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointer.x =  ((evt.clientX - rect.left) / rect.width)  * 2 - 1;
+        pointer.y = -((evt.clientY - rect.top)  / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(torches.map(t => t.hitBox), false);
+        if (hits.length === 0) return -1;
+        return torches.findIndex(t => t.hitBox === hits[0].object);
+    }
+
+    function setupTorchClicking() {
+        const canvas = renderer.domElement;
+        let downX = 0, downY = 0;
+
+        // OrbitControls also uses the mouse, so only count it as a click if
+        // the mouse barely moved between press and release (i.e. not a drag).
+        canvas.addEventListener('pointerdown', (evt) => {
+            downX = evt.clientX;
+            downY = evt.clientY;
+        });
+        canvas.addEventListener('pointerup', (evt) => {
+            if (evt.button !== 0) return;
+            if (Math.hypot(evt.clientX - downX, evt.clientY - downY) > 5) return;
+            const i = torchUnderMouse(evt);
+            if (i >= 0) setTorch(i, !torches[i].on);
+        });
+        // Show a pointer cursor when hovering a torch
+        canvas.addEventListener('pointermove', (evt) => {
+            canvas.style.cursor = torchUnderMouse(evt) >= 0 ? 'pointer' : '';
+        });
+    }
+
+    function init() {
+        let can=document.getElementById('area');
+        camera = new THREE.PerspectiveCamera( 90, 300 / 300, 0.1, 100 );
+        camera.position.z = 5;
+        camera.position.y = 5;
+        
+        scene = new THREE.Scene();
+        const textures = {
+            wall: loadTexture('textures/brick_wall.jpg'),
+            floor: loadTexture('textures/Brick_floor.jpg'),
+            crate: loadTexture('textures/crate.gif'),
+            fire: loadAnimatedGif('textures/fire.gif')
+        };
+
+        for (const w of wallDefs) {
+            walls.push(addTexturedBox(textures.wall, w.width, w.height, w.depth, w));
+        }
+        for (const f of floorDefs) {
+            floors.push(addTexturedBox(textures.floor, f.width, f.height, f.depth, f));
+        }
+
+        for (const position of torchPositions) {
+            addTorch(position, textures);
+        }
+
+        renderer = new THREE.WebGLRenderer( { antialias: true,canvas:can }  );
+
+        // Orbit around the center of the room: left-drag rotates,
+        // right-drag pans, scroll wheel zooms.
+        controls = new OrbitControls( camera, renderer.domElement );
+        controls.target.set( 0, 5, 0 );
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.08;
+        controls.minDistance = 1;
+        controls.maxDistance = 20;
+        controls.update();
+
+        setupTorchClicking();
+        
+        renderer.setAnimationLoop( animate );
+     }
+
+    function animate() {
+        torchUniforms.time.value += 0.016;
+      for (const { image, texture } of animatedTextures) {
+          if (texture.image === image && image.complete && image.naturalWidth > 0) {
+              texture.needsUpdate = true;
+          }
+      }
+       controls.update();
+       // Keep each light at its flame's actual world position
+       torches.forEach((torch, i) => {
+           torch.flame.getWorldPosition(torchUniforms.torchPos.value[i]);
+       });
+       renderer.render( scene, camera );
+    }
+
+    init();
+</script>
+<style>
+    p {color:blue;}
+</style>
+<body>
+<p>Left-drag to orbit, right-drag to pan, scroll to zoom. Click a torch to turn it on/off.</p>
+<canvas id="area" width="600" height="600">
+</canvas>
+</body>
+</html>

@@ -1,0 +1,3 @@
+cd /home/rygardner/projects/CSCI445CG/Fall2026
+python3 -m http.server 8000
+http://localhost:8000/Fall2026/castle.html
