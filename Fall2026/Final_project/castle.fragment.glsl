@@ -1,4 +1,4 @@
-varying vec2 our_uv;
+varying vec2 our_uv; 
 varying vec3 our_norm;
 varying vec3 our_pos;
 
@@ -12,16 +12,17 @@ uniform vec3  torchColor;
 uniform float torchRadius;
 
 void main() {
-    //Texture color (apply the tiling ourselves)
+    //Texture color (tiling)
     vec3 base = texture2D(map, our_uv * repeat).rgb;
     vec3 n    = normalize(our_norm);
 
-    //A little ambient light so the room isn't pitch black
+    //ambient light
     vec3 light = vec3(0.08);
 
-    //Add the contribution of every torch
+    //every torch
     for (int i = 0; i < NUM_TORCHES; i++) {
-        float phase = float(i) * 1.7;   // offset so torches don't flicker in sync
+        float phase = float(i) * 1.7;   //offset so torches arn't in sync
+        
 
         //Flame wobble: move the light source slightly over time
         vec3 lp = torchPos[i] + 0.05 * vec3(sin(time * 5.0 + phase),
@@ -35,7 +36,7 @@ void main() {
         vec3  toLight = lp - our_pos;
         float d       = length(toLight);
         float atten   = clamp(1.0 - d / torchRadius, 0.0, 1.0);
-        atten *= atten; // smoother fade
+        atten *= atten; //smoother fade
 
         // Diffuse (Lambert): surfaces facing the torch get more light
         float diffuse = max(dot(n, toLight / d), 0.0);
